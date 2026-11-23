@@ -77,12 +77,50 @@ public class SliceBeam extends Application {
     public static BeamServerData SERVER_DATA;
     public static boolean hasUpdateInfo;
 
+    /**
+     * True in the ":engine" process (the local server). That process loads libslic3r a second time on
+     * purpose, so a native crash there cannot take the app down; it therefore boots only what slicing
+     * needs and never installs the handler that restarts the app.
+     */
+    public static boolean ENGINE_PROCESS;
+
+    /** Reads /proc/self/cmdline: the only reliable way to tell which of our processes is running. */
+    private static boolean detectEngineProcess() {
+        try {
+            java.io.InputStream in = new java.io.FileInputStream("/proc/self/cmdline");
+            byte[] buffer = new byte[256];
+            int read = in.read(buffer);
+            in.close();
+            if (read <= 0) return false;
+            String cmdline = new String(buffer, 0, read, StandardCharsets.UTF_8);
+            return cmdline.contains(":engine");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+
     @SuppressLint("ApplySharedPref")
     @Override
     public void onCreate() {
         super.onCreate();
         INSTANCE = this;
+        ENGINE_PROCESS = detectEngineProcess();
         AppLocale.applyOnStartup(this);
+        if (ENGINE_PROCESS) {
+            // Slicing only: profiles, prefs and the option definitions. No cloud, no update checks,
+            // no model cache sweep — this process may live just a few minutes behind a browser.
+            AppBoot.run(Arrays.asList(
+                    new EventBusTask(),
+                    new PrefsTask(),
+                    new PrintConfigWarmupTask(),
+                    new LoadSlic3rConfigTask()
+            ));
+            Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+                ru.ytkab0bp.slicebeam.engine.EngineLog.crash(this, t, e);
+            });
+            return;
+        }
         AppBoot.run(Arrays.asList(
                 new EventBusTask(),
                 new PrefsTask(),

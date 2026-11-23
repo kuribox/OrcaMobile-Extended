@@ -373,6 +373,206 @@ public class BedFragment extends Fragment {
         }
     }
 
+    /** Slices running in this process: the shared plate is not exported while one is in flight. */
+    public static volatile int SLICES_RUNNING = 0;
+
+
+
+    // ------------------------------------------------------------------ hand-off with the web
+
+    // The phone and the browser each have their own plate. Nothing is mirrored: the only traffic is
+    // a hand-off somebody asked for with a button. The web "Send to phone" shows up here as a
+    // question; "Send to web" in Settings is available only while a browser tab is open.
+
+    private static java.lang.ref.WeakReference<BedFragment> ATTACHED =
+            new java.lang.ref.WeakReference<>(null);
+
+    private final android.os.Handler offerHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean glSurfaceActive;
+    private boolean offerShowing;
+
+    private final Runnable offerTick = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                checkOfferFromWeb();
+            } catch (Throwable t) {
+                android.util.Log.e("BedFragment", "offer check", t);
+            }
+            offerHandler.postDelayed(this, 2000);
+        }
+    };
+
+    private void startPlateSync() {
+        offerHandler.removeCallbacks(offerTick);
+        offerHandler.postDelayed(offerTick, 800);
+    }
+
+    private void stopPlateSync() {
+        offerHandler.removeCallbacks(offerTick);
+    }
+
+    private android.content.SharedPreferences syncPrefs() {
+        return getContext().getSharedPreferences("engine_sync", android.content.Context.MODE_PRIVATE);
+    }
+
+    /** Asks the user when the web has sent its plate and nobody answered yet. */
+    private void checkOfferFromWeb() {
+        if (getContext() == null || offerShowing) return;
+        ru.ytkab0bp.slicebeam.engine.PlateSync.Rev rev = ru.ytkab0bp.slicebeam.engine.PlateSync.read(getContext());
+        long handled = syncPrefs().getLong("handled_rev", -1);
+        if (handled < 0) {
+            // First run: whatever is on disk is old news, not an offer.
+            syncPrefs().edit().putLong("handled_rev", rev.rev).apply();
+            return;
+        }
+        if (rev.rev <= handled) return;
+        if (!ru.ytkab0bp.slicebeam.engine.PlateSync.SOURCE_ENGINE.equals(rev.source)) {
+            syncPrefs().edit().putLong("handled_rev", rev.rev).apply();
+            return;
+        }
+        offerShowing = true;
+        final long offered = rev.rev;
+        android.content.Context ctx = getContext();
+        new BeamAlertDialogBuilder(ctx)
+                .setTitle(R.string.EngineOfferTitle)
+                .setMessage(R.string.EngineOfferMessage)
+                .setPositiveButton(R.string.EngineOfferAccept, (d, w) -> {
+                    syncPrefs().edit().putLong("handled_rev", offered).apply();
+                    offerShowing = false;
+                    applyPlateFromWeb();
+                })
+                .setNegativeButton(R.string.EngineOfferIgnore, (d, w) -> {
+                    syncPrefs().edit().putLong("handled_rev", offered).apply();
+                    offerShowing = false;
+                })
+                .setOnCancelListener(d -> {
+                    syncPrefs().edit().putLong("handled_rev", offered).apply();
+                    offerShowing = false;
+                })
+                .show();
+    }
+
+    /** Replaces this plate and settings by the ones the web sent. */
+    private void applyPlateFromWeb() {
+        final android.content.Context ctx = getContext();
+        if (ctx == null) return;
+        final java.io.File received = new java.io.File(ctx.getFilesDir(), "received_from_web.3mf");
+        ru.ytkab0bp.slicebeam.utils.IOUtils.IO_POOL.submit(() -> {
+            try {
+                java.io.File source = ru.ytkab0bp.slicebeam.engine.PlateSync.plateFile(ctx);
+                if (!source.isFile() || source.length() == 0) throw new IllegalStateException("no_plate");
+                // The app keeps a reference to the file it loaded, so it gets its own copy.
+                copyPlateFile(source, received);
+                runOnGl(() -> {
+                    Model model = getCurrentModel();
+                    if (model != null) {
+                        for (int i = model.getObjectsCount() - 1; i >= 0; i--) model.deleteObject(i);
+                        model.resetBoundingBox();
+                        invalidateModel();
+                    }
+                    return null;
+                });
+                loadModel(received, true, 1, (model, firstNewObject, addedObjects) ->
+                        SliceBeam.EVENT_BUS.fireEvent(new ru.ytkab0bp.slicebeam.events.ObjectsListChangedEvent()));
+                ru.ytkab0bp.slicebeam.utils.ViewUtils.postOnMainThread(() -> {
+                    ru.ytkab0bp.slicebeam.engine.EngineConfigMirror.applyNow(ctx);
+                    SliceBeam.EVENT_BUS.fireEvent(new ru.ytkab0bp.slicebeam.events.ObjectsListChangedEvent());
+                    SliceBeam.EVENT_BUS.fireEvent(new NeedSnackbarEvent(R.string.EngineOfferApplied));
+                });
+            } catch (Throwable t) {
+                android.util.Log.e("BedFragment", "applyPlateFromWeb", t);
+                ru.ytkab0bp.slicebeam.utils.ViewUtils.postOnMainThread(() ->
+                        SliceBeam.EVENT_BUS.fireEvent(new NeedSnackbarEvent(R.string.EngineOfferFailed)));
+            }
+        });
+    }
+
+    private static void copyPlateFile(java.io.File from, java.io.File to) throws java.io.IOException {
+        try (java.io.FileInputStream in = new java.io.FileInputStream(from);
+             java.io.FileOutputStream out = new java.io.FileOutputStream(to, false)) {
+            byte[] buffer = new byte[1 << 16];
+            int read;
+            while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
+        }
+    }
+
+    public static final int SEND_OK = 0;
+    public static final int SEND_NO_BED = 1;
+    public static final int SEND_NO_WEB = 2;
+    public static final int SEND_EMPTY = 3;
+    public static final int SEND_FAILED = 4;
+
+    /** Whether the "send to web" button should be usable right now: a browser tab is open. */
+    public static boolean webSessionOpen(android.content.Context context) {
+        return ru.ytkab0bp.slicebeam.engine.PlateSync.webSessionOpen(context);
+    }
+
+    public interface SendCallback {
+        void onResult(int code);
+    }
+
+    /** Publishes this plate and settings for the browser. Safe to call from the UI thread. */
+    public static void sendToWeb(android.content.Context context, SendCallback callback) {
+        final BedFragment fragment = ATTACHED.get();
+        if (fragment == null || fragment.glView == null || fragment.getContext() == null) {
+            callback.onResult(SEND_NO_BED);
+            return;
+        }
+        if (!ru.ytkab0bp.slicebeam.engine.PlateSync.webSessionOpen(context)) {
+            callback.onResult(SEND_NO_WEB);
+            return;
+        }
+        ru.ytkab0bp.slicebeam.utils.IOUtils.IO_POOL.submit(() -> {
+            int code = SEND_FAILED;
+            try {
+                code = fragment.runOnGl(() -> {
+                    Model model = fragment.getCurrentModel();
+                    if (model == null || model.getObjectsCount() == 0) return SEND_EMPTY;
+                    ru.ytkab0bp.slicebeam.engine.PlateSync.writeAppConfig(context);
+                    ru.ytkab0bp.slicebeam.engine.PlateSync.Rev rev = ru.ytkab0bp.slicebeam.engine.PlateSync.publish(
+                            context, model, ru.ytkab0bp.slicebeam.engine.PlateSync.SOURCE_APP);
+                    // Our own publish is not an offer for ourselves.
+                    context.getSharedPreferences("engine_sync", android.content.Context.MODE_PRIVATE)
+                            .edit().putLong("handled_rev", rev.rev).apply();
+                    return SEND_OK;
+                });
+            } catch (Throwable t) {
+                android.util.Log.e("BedFragment", "sendToWeb", t);
+            }
+            final int result = code;
+            ru.ytkab0bp.slicebeam.utils.ViewUtils.postOnMainThread(() -> callback.onResult(result));
+        });
+    }
+
+    /** Runs a model operation on the GL thread when the surface is alive, inline when it is paused. */
+    private <T> T runOnGl(java.util.concurrent.Callable<T> callable) throws Exception {
+        if (glView == null) throw new IllegalStateException("no_gl");
+        if (!glSurfaceActive) return callable.call();
+        final java.util.concurrent.CountDownLatch latch = new java.util.concurrent.CountDownLatch(1);
+        final Object[] result = new Object[1];
+        final Throwable[] failure = new Throwable[1];
+        glView.queueEvent(() -> {
+            try {
+                result[0] = callable.call();
+            } catch (Throwable t) {
+                failure[0] = t;
+            } finally {
+                latch.countDown();
+            }
+        });
+        // Never run it a second time here: the GL thread may still pick it up.
+        if (!latch.await(20, java.util.concurrent.TimeUnit.SECONDS)) {
+            throw new IllegalStateException("gl_timeout");
+        }
+        if (failure[0] != null) {
+            if (failure[0] instanceof Exception) throw (Exception) failure[0];
+            throw new RuntimeException(failure[0]);
+        }
+        //noinspection unchecked
+        return (T) result[0];
+    }
+
     /** Re-uploads every object mesh: transforms are otherwise only visible after a gesture. */
     public void invalidateModel() {
         if (glView == null) return;
@@ -537,6 +737,8 @@ public class BedFragment extends Fragment {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        stopPlateSync();
+        if (ATTACHED.get() == this) ATTACHED = new java.lang.ref.WeakReference<>(null);
 
         SliceBeam.EVENT_BUS.unregisterListener(this);
 
@@ -560,6 +762,9 @@ public class BedFragment extends Fragment {
     public void onResume() {
         super.onResume();
         glView.onResume();
+        glSurfaceActive = true;
+        ATTACHED = new java.lang.ref.WeakReference<>(this);
+        startPlateSync();
         ConfigObject cfg = SliceBeam.CONFIG.findPrinter(SliceBeam.CONFIG.presets.get("printer"));
         boolean enable = cfg != null && cfg.get("host_type") != null && !TextUtils.isEmpty(cfg.get("print_host")) && panelWebView != null;
         swipeDownLayout.setEnableTop(enable);
@@ -592,6 +797,8 @@ public class BedFragment extends Fragment {
     @Override
     public void onPause() {
         super.onPause();
+        glSurfaceActive = false;
+        // The tick keeps running: the browser talks to this plate while the user is in Settings.
         glView.onPause();
     }
 
@@ -736,6 +943,7 @@ public class BedFragment extends Fragment {
                         new SliceProgressBottomSheet(ctx).show();
                     }
                     new Thread(()->{
+                        SLICES_RUNNING++;
                         try {
                             Process.setThreadPriority(-20);
 
@@ -787,6 +995,8 @@ public class BedFragment extends Fragment {
                                         .setPositiveButton(android.R.string.ok, null)
                                         .show();
                             });
+                        } finally {
+                            SLICES_RUNNING--;
                         }
                     }).start();
                 }

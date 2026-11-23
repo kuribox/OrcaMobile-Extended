@@ -498,10 +498,16 @@ public class WizardOverlay extends FrameLayout implements IThemeView {
         seedTempFlow(filament);
 
         content.addView(labelledPicker(R.string.WizardTempFlowTemp, " °C",
-                170, 300, 5, tempC, value -> tempC = Math.round(value)));
+                170, 300, 5, tempC, value -> {
+                    tempC = Math.round(value);
+                    writeTempFlow(false);
+                }));
         // Volumetric speed is a decimal, so the wheel counts halves: 0 = no limit.
         content.addView(labelledPicker(R.string.WizardTempFlowVolumetric, " mm³/s",
-                0, 50, 0.5f, volumetric, value -> volumetric = value));
+                0, 50, 0.5f, volumetric, value -> {
+                    volumetric = value;
+                    writeTempFlow(false);
+                }));
         addNote(ctx.getString(R.string.WizardTempFlowTempNote));
         addNote(ctx.getString(R.string.WizardTempFlowNote));
     }
@@ -553,8 +559,13 @@ public class WizardOverlay extends FrameLayout implements IThemeView {
         }
     }
 
-    /** Temperature and flow go into the chosen filament profile and are saved. */
+    /** Called when leaving the step: writes and persists in the filament profile. */
     private void applyTempFlow() {
+        writeTempFlow(true);
+    }
+
+    /** Temperature and volumetric speed go into the chosen filament profile. */
+    private void writeTempFlow(boolean save) {
         ConfigObject filament = activeFilament();
         if (filament == null) return;
         java.util.Map<String, String> values = filament.values;
@@ -570,11 +581,13 @@ public class WizardOverlay extends FrameLayout implements IThemeView {
         live.remove("first_layer_temperature");
         live.remove("filament_max_volumetric_speed");
 
-        try {
-            SliceBeam.saveConfig();
-        } catch (Throwable ignored) {
+        if (save) {
+            try {
+                SliceBeam.saveConfig();
+            } catch (Throwable ignored) {
+            }
+            invalidateSlice();
         }
-        invalidateSlice();
     }
 
     /** Respects the key the profile already uses (older profiles keep the legacy names). */
@@ -910,6 +923,7 @@ public class WizardOverlay extends FrameLayout implements IThemeView {
         new Thread(() -> {
             String error = null;
             File out = null;
+            BedFragment.SLICES_RUNNING++;
             try {
                 SliceBeam.ensureCompatibleSelection();
                 SliceBeam.genCurrentConfig();
@@ -925,6 +939,8 @@ public class WizardOverlay extends FrameLayout implements IThemeView {
                 error = e instanceof OutOfMemoryError
                         ? ctx.getString(R.string.WizardSliceOutOfMemory)
                         : String.valueOf(e.getMessage());
+            } finally {
+                BedFragment.SLICES_RUNNING--;
             }
             final String failure = error;
             final File produced = out;

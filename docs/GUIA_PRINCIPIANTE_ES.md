@@ -251,3 +251,42 @@ Si no ves estos botones, es que falta la IP en el perfil o que no hay G-code lam
 4. Si tu impresora muestra un **código de verificación**, escríbelo en **API key**. Si no lo muestra, déjalo vacío: la app usará el puerto 8899, que no lo necesita.
 5. Pulsa **Probar conexión**. El subtítulo del botón te dice qué ruta va a usar: `HTTP 8898` o `serie TCP 8899`.
 6. **Guardar**.
+
+---
+
+## 15. Laminar desde la PC (servidor local)
+
+El móvil puede servir una página web para trabajar desde el ordenador sin cambiar de pantalla. El
+motor sigue siendo el del teléfono: la PC solo manda los archivos y las órdenes.
+
+1. En el móvil: pestaña **Ajustes** → **Servidor local (PC)** (es una entrada propia de la lista).
+   Dentro verás el **estado**, el **puerto**, la **dirección del móvil** y la **URL completa con el
+   token**. Déjalo conectado al mismo WiFi que la PC.
+2. Pulsa **Arrancar servidor** (el botón cambia a **Parar servidor**). Luego:
+   - **Compartir dirección** la manda por WhatsApp, Telegram o correo para abrirla en la PC.
+   - **Copiar dirección** la deja en el portapapeles.
+   - **Cambiar puerto** si el 8080 está ocupado (1024–65535); el servidor se reinicia solo.
+   - **Ver registro** muestra qué pasó si algo falla, con el motivo del último fallo.
+   Con varias redes, usa la dirección de `wlan0`, que es el WiFi.
+3. **Objetos**: suelta los STL en cualquier parte de la ventana (o pulsa **+**). Aparecen en la cama del
+   teléfono y en la lista de la izquierda.
+4. **Cama**: arrastra una pieza con el ratón para **moverla**; *Mover / Girar / Escalar* cambian el
+   manipulador (teclas M, R y S). En la barra están *Orientar*, *Centrar*, *Dividir* y *Cortar*, y con el
+   botón derecho sale el mismo menú más **Eliminar**. La tecla **Supr** también borra la pieza
+   seleccionada. La web y el móvil tienen **cada uno su propia cama**: lo que hagas en uno no cambia el otro por sí solo.
+   Para pasar cosas, usa **Enviar al móvil** (arriba en la web; el móvil te pregunta si reemplaza su
+   cama y toma tus ajustes) o, en el móvil, el botón **Enviar a la web** del menú **Archivo** (solo aparece si hay una pestaña
+   web abierta; la web te pregunta si la carga). Si pulsas F5 no
+   pierdes nada: la cama se guarda en el móvil y la página recuerda tu selección y tu cámara.
+5. **Ajustes**: elige impresora, calidad y filamento, y toca lo que quieras cambiar. Estos cambios
+   valen para lo que lamina el servidor; **no** modifican los perfiles guardados en la app.
+6. **Laminar** → espera la barra de progreso → verás tiempo, gramos, capas y el `sha256`. Desde ahí
+   puedes **descargar** el `.gcode` o el `.3mf`, o **enviar** a la impresora.
+7. **G-code**: vista por capas del último laminado.
+
+Cosas prácticas:
+
+- El servidor se apaga solo a los 30 minutos sin uso, y también al cerrar la app desde las recientes.
+- Si cambias de token en el móvil, vuelve a copiar la dirección: la anterior deja de valer.
+- Si algo va mal, la pestaña **Registro** muestra lo que pasó, incluida la última caída del motor.
+- Solo para tu red de casa. No lo abras a internet.

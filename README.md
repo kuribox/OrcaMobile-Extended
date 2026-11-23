@@ -23,6 +23,7 @@ OrcaSlicer Mobile takes the excellent Android slicer shell from [Slice Beam](htt
 - **Print info panel with real values** — Scrollable, height-capped panel that lists each extrusion role and shows the numeric range (min – max · average) of the active color scheme, computed from the G-code.
 - **`.gcode.3mf` export** — Export sliced output as a standard 3MF package containing G-code, metadata, and preview thumbnails. Compatible with Flashforge, Bambu Lab, Qidi, and other printers that accept `.gcode.3mf`.
 - **Extended host types** — Printer profile `host_type` enum now exposes all types defined by OrcaSlicer (OctoPrint, Moonraker, Flashforge, Duet, PrusaLink, etc.).
+- **Local server (PC)** — The phone hosts a web page on port 8080 so the PC can drive the slicer: upload, 3D plate with move/rotate/scale, every engine option, slice with real progress, download `.gcode` / `.gcode.3mf`, send to the printer, and a G-code viewer. Runs in its own process so a native crash cannot take the app down. See *Local server* below.
 
 ## Base features (from upstream)
 
@@ -213,9 +214,70 @@ Two details that used to be wrong and made printers show no preview or reject th
 - Values interpolated into the XML are escaped (`&`, `<`, `>`, quotes); object names read back from the
   model are unescaped first so nothing is escaped twice.
 
+## Local server (the PC drives the phone)
+
+The phone can host a web page on **port 8080** and do the slicing itself; the PC only sends files and
+commands. Enable it in **Ajustes → Servidor local (PC)** (its own row in the list): it shows the state, the port,
+every IPv4 of the phone (Wi-Fi first) and the full address with the access token;
+with a start/stop button, a *Share address* button (sends the URL through any messaging app), copy,
+port (1024–65535), token rotation and the engine log. It runs as a foreground service with a
+notification, holds a Wi-Fi lock and stops by itself after 30 minutes without requests.
+
+The page follows OrcaSlicer's desktop layout: preset bar on top (printer / process / filament), object
+list and settings on the left, the plate in the middle, slice results, G-code and log on the right.
+
+- **Objetos** — drag and drop anywhere in the window to add STL/3MF/STEP, click a row to select, ✕ or
+  *Supr* to delete.
+- **Cama** — 3D plate where **dragging a part moves it on the bed**; *Mover / Girar / Escalar* switch the
+  gizmo (keys M / R / S), and *Orientar*, *Centrar*, *Dividir* and *Cortar* sit in the toolbar. Right
+  click gives the same actions plus *Eliminar*, on the part or on the plate.
+- **Ajustes** — every engine option, grouped by the same categories the app uses, with search. Values
+  apply to what the server slices; they never rewrite the profiles saved in the app.
+- **Laminar** — from the top bar, with real progress; the result card shows time, weight, layers, average
+  speed and `sha256`, with `.gcode` / `.gcode.3mf` downloads and *Enviar* / *Imprimir* (same protocol as
+  the app).
+- **G-code** — layer-by-layer view of the last slice in the right panel, coloured by extrusion role.
+- **Registro** — the engine's own log and the reason for its last exit (native crashes included).
+
+**The browser and the phone each have their own plate.** Nothing is mirrored (mirroring one model
+between two processes is what produced copies and empty 3D views). Moving data across is an explicit
+hand-off, and the receiver always asks first:
+
+- *Enviar al móvil* (top bar of the page) → the app asks **Replace / Ignore**; on *Replace* it takes the
+  plate (keeping its layout) plus the web presets and unsaved edits.
+- *Archivo → Enviar a la web* (bed menu of the app) → the item only appears while a browser tab is open;
+  the page asks **Load / Dismiss** and, on *Load*, replaces its plate and settings with the phone's.
+
+The web plate is autosaved on the phone and the page remembers its selection, gizmo mode, settings tab,
+search and camera, so F5 loses nothing. Uploads show a progress bar.
+
+The server never writes `slic3r.ini`: web edits live in `engine_overrides.json` and only reach the app
+through the hand-off above, as unsaved edits on the active profiles.
+
+Why it is a separate process (`:engine`): a native crash inside libslic3r kills only that process, the
+app keeps running, and the reason is readable from the page instead of leaving no trace at all. That is
+also why the server has its own plate instead of borrowing the one on screen — the screen belongs to the
+GL thread and to your fingers.
+
+Open source of truth for the design and the phases: `docs/PLAN_SERVIDOR_LOCAL_V2.md`.
+The HTTP layer is plain Java and is exercised without a phone: `tools/engine-harness/run.sh` (49 checks)
+and `tools/engine-harness/web-check.sh`, which drives the real page in a headless Chromium over CDP
+(16 checks: config editing, upload, 3D plate, gizmo, tools, slicing, G-code viewer, log).
+
 ## Changelog
 
 All notable changes of this fork. Dates are local (Europe/Madrid).
+
+### Unreleased — local server
+
+- **Servidor local**: the phone hosts a web page on port 8080 so the PC can drive the slicer —
+  upload, arrange, 3D plate with move/rotate/scale, every print/filament/printer option, slice with real
+  progress, download G-code and `.gcode.3mf`, send to the printer, G-code viewer by layer.
+- It runs in its own `:engine` process with its own plate: a native crash there cannot take the app
+  down, and the reason is readable in the page (*Registro*) thanks to `ApplicationExitInfo`.
+- Every native call goes through one engine thread, a second slice answers `409 busy`, and a wedged
+  slice is resolved by dropping the engine process instead of hanging the browser.
+- `tools/engine-harness/run.sh`: 49 checks over the real HTTP layer on a desktop JVM.
 
 ### 0.5.1 — guided assistant (unreleased)
 

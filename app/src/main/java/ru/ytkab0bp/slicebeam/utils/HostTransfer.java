@@ -44,7 +44,17 @@ public final class HostTransfer {
 
     /** Returns the file to hand over: the sliced G-code, or a .gcode.3mf package built next to it. */
     public static File preparePayload(BedFragment bed, String recommendedName, boolean use3mf) throws Exception {
-        File gcode = BedFragment.getTempGCodePath();
+        GCodeProcessorResult result = bed != null && bed.getGlView() != null
+                ? bed.getGlView().getRenderer().getGcodeResult() : null;
+        return preparePayload(BedFragment.getTempGCodePath(), recommendedName, use3mf, result);
+    }
+
+    /**
+     * Same as above from an explicit G-code path: the ":engine" process (local server) has no bed and
+     * no G-code viewer, but must speak exactly the same protocol.
+     */
+    public static File preparePayload(File gcode, String recommendedName, boolean use3mf,
+                                      GCodeProcessorResult result) throws Exception {
         if (gcode == null || !gcode.isFile()) {
             throw new IllegalStateException("no sliced gcode");
         }
@@ -62,8 +72,6 @@ public final class HostTransfer {
         File dest = new File(SliceBeam.INSTANCE.getCacheDir(),
                 "export_" + System.currentTimeMillis() + ".gcode.3mf");
         ConfigObject printer = SliceBeam.CONFIG.findPrinter(SliceBeam.CONFIG.presets.get("printer"));
-        GCodeProcessorResult result = bed != null && bed.getGlView() != null
-                ? bed.getGlView().getRenderer().getGcodeResult() : null;
         GCode3mfPackager.create(gcode, dest, printer, result);
         return dest;
     }
@@ -116,6 +124,19 @@ public final class HostTransfer {
      * Blocking: call it from a worker thread.
      */
     public static void send(BedFragment bed, boolean print, boolean use3mf, Callback callback) {
+        File gcode = BedFragment.getTempGCodePath();
+        GCodeProcessorResult result = bed != null && bed.getGlView() != null
+                ? bed.getGlView().getRenderer().getGcodeResult() : null;
+        sendFile(gcode, result, print, use3mf, callback);
+    }
+
+    /**
+     * Uploads an explicit G-code file to the printer configured in the active profile. Used by the
+     * local server process, which has no bed: the payload and the naming come from the caller and the
+     * rest of the protocol is the same one the app uses.
+     */
+    public static void sendFile(File gcode, GCodeProcessorResult result, boolean print, boolean use3mf,
+                                Callback callback) {
         ConfigObject printer = SliceBeam.CONFIG.findPrinter(SliceBeam.CONFIG.presets.get("printer"));
         if (printer == null) {
             callback.onResult(false, "No hay perfil de impresora activo.");
@@ -141,13 +162,14 @@ public final class HostTransfer {
         boolean sendPackage = use3mf && (!flashforge || hasCredentials);
 
         File payload;
+        String recommended = recommendedName(result);
         try {
-            payload = preparePayload(bed, recommendedName(bed), sendPackage);
+            payload = preparePayload(gcode, recommended, sendPackage, result);
         } catch (Exception e) {
             callback.onResult(false, "No se pudo preparar el archivo: " + e.getMessage());
             return;
         }
-        String name = payloadName(recommendedName(bed), sendPackage);
+        String name = payloadName(recommended, sendPackage);
 
         try {
             if (flashforge) {
@@ -170,6 +192,17 @@ public final class HostTransfer {
         try {
             if (bed != null && bed.getGlView() != null && bed.getGlView().getRenderer().getGcodeResult() != null) {
                 return bed.getGlView().getRenderer().getGcodeResult().getRecommendedName();
+            }
+        } catch (Exception ignored) {
+        }
+        return "print";
+    }
+
+    private static String recommendedName(GCodeProcessorResult result) {
+        try {
+            if (result != null) {
+                String name = result.getRecommendedName();
+                if (!TextUtils.isEmpty(name)) return name;
             }
         } catch (Exception ignored) {
         }

@@ -4,6 +4,12 @@
 
     <uses-feature android:glEsVersion="0x00030000" android:required="true"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
+    <uses-permission android:name="android.permission.WAKE_LOCK"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC"/>
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
 
@@ -61,6 +67,15 @@
             </intent-filter>
         </activity>
         <activity android:name=".SafeStartActivity" android:exported="false"/>
+        <!--
+            Local server. Runs in its own process on purpose: libslic3r is loaded a second time
+            there, and a native crash kills only ":engine" instead of taking the app down.
+        -->
+        <service
+            android:name=".engine.EngineService"
+            android:exported="false"
+            android:process=":engine"
+            android:foregroundServiceType="dataSync" />
         <provider
             android:authorities="${fileProviderAuthority}"
             android:name="androidx.core.content.FileProvider"

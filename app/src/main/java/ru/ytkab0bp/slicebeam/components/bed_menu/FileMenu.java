@@ -114,6 +114,55 @@ public class FileMenu extends ListBedMenu {
         }
     }
 
+    private boolean webSessionShown;
+    private final android.os.Handler webHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable webWatch = new Runnable() {
+        @Override
+        public void run() {
+            try {
+                boolean open = webSessionOpen();
+                // The item exists only while a browser tab is open, so rebuild when that changes.
+                if (open != webSessionShown && adapter != null) {
+                    adapter.setItems(onCreateItems(wasPortrait));
+                }
+            } catch (Throwable ignored) {
+            }
+            webHandler.postDelayed(this, 2000);
+        }
+    };
+
+    private boolean webSessionOpen() {
+        return fragment != null && fragment.getContext() != null
+                && BedFragment.webSessionOpen(fragment.getContext());
+    }
+
+    @Override
+    public void onViewCreated(View v) {
+        super.onViewCreated(v);
+        webHandler.removeCallbacks(webWatch);
+        webHandler.postDelayed(webWatch, 2000);
+    }
+
+    @Override
+    public void onViewDestroyed() {
+        webHandler.removeCallbacks(webWatch);
+        super.onViewDestroyed();
+    }
+
+    private void sendPlateToWeb() {
+        final Context ctx = fragment.getContext();
+        BedFragment.sendToWeb(ctx, code -> {
+            int message;
+            switch (code) {
+                case BedFragment.SEND_OK: message = R.string.EnginePushPlateSent; break;
+                case BedFragment.SEND_NO_WEB: message = R.string.EnginePushPlateNoWeb; break;
+                case BedFragment.SEND_EMPTY: message = R.string.EnginePushPlateEmpty; break;
+                default: message = R.string.EnginePushPlateNoBed; break;
+            }
+            Toast.makeText(ctx, message, Toast.LENGTH_LONG).show();
+        });
+    }
+
     @Override
     protected List<SimpleRecyclerItem> onCreateItems(boolean portrait) {
         wasPortrait = portrait;
@@ -279,6 +328,12 @@ public class FileMenu extends ListBedMenu {
                     }
                 })
         ));
+        // Right next to export: only while a browser tab is open (it is who would receive the plate).
+        webSessionShown = webSessionOpen();
+        if (webSessionShown) {
+            list.add(new BedMenuItem(R.string.MenuFileSendToWeb, R.drawable.globe_cross_outline_28)
+                    .setEnabled(hasModel()).onClick(v -> sendPlateToWeb()));
+        }
         return list;
     }
 
@@ -290,7 +345,8 @@ public class FileMenu extends ListBedMenu {
                 if (((BedMenuItem) item).titleRes == R.string.MenuFileDelete) {
                     ((BedMenuItem) item).setEnabled(hasSelection());
                     adapter.notifyItemChanged(i);
-                } else if (((BedMenuItem) item).titleRes == R.string.MenuFileExport3mf) {
+                } else if (((BedMenuItem) item).titleRes == R.string.MenuFileExport3mf
+                        || ((BedMenuItem) item).titleRes == R.string.MenuFileSendToWeb) {
                     ((BedMenuItem) item).setEnabled(hasModel());
                     adapter.notifyItemChanged(i);
                 }
