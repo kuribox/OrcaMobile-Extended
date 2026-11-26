@@ -9,6 +9,8 @@ import android.util.Log;
 
 import androidx.core.graphics.ColorUtils;
 
+import java.io.File;
+import java.io.FileOutputStream;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
@@ -20,6 +22,7 @@ import javax.microedition.khronos.opengles.GL10;
 
 import ru.ytkab0bp.slicebeam.R;
 import ru.ytkab0bp.slicebeam.SliceBeam;
+import ru.ytkab0bp.slicebeam.config.ConfigObject;
 import ru.ytkab0bp.slicebeam.events.ObjectsListChangedEvent;
 import ru.ytkab0bp.slicebeam.events.SelectedObjectChangedEvent;
 import ru.ytkab0bp.slicebeam.slic3r.Bed3D;
@@ -1909,14 +1912,81 @@ public class GLRenderer implements GLSurfaceView.Renderer {
         return viewer;
     }
 
+    /**
+     * Bed shape fallback used when the active printer profile has no usable printable_area.
+     * 200x200 is the engine default, so the plate stays usable instead of showing the
+     * "bed configuration error" overlay forever.
+     */
+    private static final String FALLBACK_BED_AREA = "0x0,200x0,200x200,0x200";
+    private static final String FALLBACK_BED_HEIGHT = "200";
+
+    /** Last reason the bed could not be configured from the active profile (for diagnostics). */
+    public static String lastBedError;
+
     private void configureBed() {
+        // The slicer's flat config. It is a different consumer than the bed: a profile value the
+        // engine rejects here must not take the plate down with it, so the exception is contained.
         try {
-            lastConfigUid = SliceBeam.CONFIG_UID;
             SliceBeam.genCurrentConfig();
-            bed.configure(SliceBeam.getCurrentConfigFile());
-        } catch (Exception e) {
-            Log.e("GLRenderer", "Failed to update config", e);
+        } catch (Throwable t) {
+            lastBedError = "genCurrentConfig: " + t;
+            Log.e("GLRenderer", "Failed to generate the slicing config", t);
         }
+
+        String area = null, height = null;
+        try {
+            ConfigObject printer = SliceBeam.CONFIG != null
+                    ? SliceBeam.CONFIG.findPrinter(SliceBeam.CONFIG.presets.get("printer")) : null;
+            if (printer != null) {
+                area = printer.get("printable_area");
+                height = printer.get("printable_height");
+            }
+        } catch (Throwable t) {
+            Log.e("GLRenderer", "Failed to read the printer profile bed shape", t);
+        }
+
+        // The bed needs printable_area + printable_height, nothing else. Configuring it from the
+        // whole merged profile meant that any setting the engine could not deserialize (an imported
+        // Creality/Bambu project writes its own values for ~300 keys) threw inside bed_configure and
+        // left boundingVolume null: isValid() stayed false for the rest of the session — and after a
+        // restart too, because the imported profile is saved — which is the striped "Error de
+        // configuración del plato" overlay plus an NPE on every plate action.
+        if (configureBed(area, height)) return;
+        if (configureBed(FALLBACK_BED_AREA, FALLBACK_BED_HEIGHT)) {
+            lastBedError = "printer profile bed shape unusable (" + area + " / " + height + "), using default bed";
+            Log.w("GLRenderer", lastBedError);
+            return;
+        }
+        lastBedError = "bed configure failed even with the default bed shape";
+        Log.e("GLRenderer", lastBedError);
+        // Do not retry on every frame; a profile change bumps CONFIG_UID and re-runs this.
+        lastConfigUid = SliceBeam.CONFIG_UID;
+    }
+
+    /** Writes a bed-only config and reconfigures the plate. Returns whether the bed is usable. */
+    private boolean configureBed(String area, String height) {
+        if (area == null || !area.matches("[-0-9.,xX eE]+")) area = null;
+        if (height == null || !height.matches("[-0-9.eE]+")) height = null;
+        if (area == null || height == null) return false;
+
+        try {
+            File f = new File(SliceBeam.INSTANCE != null ? SliceBeam.INSTANCE.getFilesDir() : null, "slic3r_bed.ini");
+            FileOutputStream fos = new FileOutputStream(f);
+            fos.write(("printable_area = " + area + "\nprintable_height = " + height + "\n").getBytes("UTF-8"));
+            fos.close();
+            bed.configure(f);
+            if (bed.isValid()) {
+                lastBedError = null;
+                lastConfigUid = SliceBeam.CONFIG_UID;
+                return true;
+            }
+            lastBedError = "engine rejected printable_area=" + area + " printable_height=" + height;
+            Log.e("GLRenderer", lastBedError);
+        } catch (Throwable t) {
+            lastBedError = "bed.configure(" + area + "): " + t;
+            Log.e("GLRenderer", "Failed to configure the bed", t);
+        }
+        return false;
     }
 
     public void refreshThemeColors() {

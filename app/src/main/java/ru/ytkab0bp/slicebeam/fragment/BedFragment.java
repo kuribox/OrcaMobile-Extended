@@ -1435,6 +1435,13 @@ public class BedFragment extends Fragment {
                         ViewUtils.postOnMainThread(() -> glView.queueEvent(this));
                         return;
                     }
+                    if (!bed.isValid()) {
+                        // Never dereference a bed the engine refused to configure: it used to NPE on
+                        // the GL thread, which killed the app and re-queued this same runnable.
+                        android.util.Log.e("BedFragment", "bed unusable while loading plates: "
+                                + ru.ytkab0bp.slicebeam.render.GLRenderer.lastBedError);
+                        return;
+                    }
                     double bedW = haveFileBed ? fileBed[0] : bed.getVolumeMax().x - bed.getVolumeMin().x;
                     double bedD = haveFileBed ? fileBed[1] : bed.getVolumeMax().y - bed.getVolumeMin().y;
                     double[] origin = new double[2];
@@ -1485,6 +1492,11 @@ public class BedFragment extends Fragment {
                         ViewUtils.postOnMainThread(()-> glView.queueEvent(this));
                         return;
                     }
+                    if (!bed.isValid()) {
+                        android.util.Log.e("BedFragment", "bed unusable, objects not arranged: "
+                                + ru.ytkab0bp.slicebeam.render.GLRenderer.lastBedError);
+                        return;
+                    }
                     int firstNewObject = currentModel.getObjectsCount();
                     int addedObjects = m.getObjectsCount();
                     // Register the objects now: the GL callback may never run while this screen is
@@ -1525,6 +1537,11 @@ public class BedFragment extends Fragment {
                     Bed3D bed = glView.getRenderer().getBed();
                     if (bed == null) {
                         ViewUtils.postOnMainThread(()-> glView.queueEvent(this));
+                        return;
+                    }
+                    if (!bed.isValid()) {
+                        android.util.Log.e("BedFragment", "bed unusable, model not arranged: "
+                                + ru.ytkab0bp.slicebeam.render.GLRenderer.lastBedError);
                         return;
                     }
                     if (currentModel != null) currentModel.release();

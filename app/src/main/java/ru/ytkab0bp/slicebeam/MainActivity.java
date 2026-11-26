@@ -587,7 +587,15 @@ public class MainActivity extends AppCompatActivity {
         try {
             String printerName = firstProjectValue(projectSettings, "printer_settings_id");
             if (!TextUtils.isEmpty(printerName) && !hasConfigTitle(wrapper.printerConfigs, printerName)) {
-                wrapper.printerConfigs.add(projectSettingsToConfig(projectSettings, "machine", Slic3rConfigWrapper.PRINTER_CONFIG_KEYS, "printer_settings_id", printerName));
+                ConfigObject printer = projectSettingsToConfig(projectSettings, "machine", Slic3rConfigWrapper.PRINTER_CONFIG_KEYS, "printer_settings_id", printerName);
+                // A printer profile without a bed shape cannot configure the plate: selecting it
+                // leaves the app with an invalid bed (striped "Error de configuración del plato")
+                // that survives restarts because the profile is saved. Keep the current printer.
+                if (printer.get("printable_area") == null || printer.get("printable_area").trim().isEmpty()) {
+                    Log.w("MainActivity", "project printer profile '" + printerName + "' has no printable_area, not importing it");
+                } else {
+                    wrapper.printerConfigs.add(printer);
+                }
             }
         } catch (Exception e) {
             Log.w("MainActivity", "Skipping project_settings printer profile fallback", e);
